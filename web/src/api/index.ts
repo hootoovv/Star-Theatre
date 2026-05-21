@@ -102,6 +102,43 @@ export interface DramaListParams {
   page_size?: number
 }
 
+// --- Search types ---
+
+export interface SearchResultItem {
+  id: number
+  channel_type: string
+  title: string
+  year: number | null
+  episode_count: number | null
+  episode_status: string | null
+  cover_url: string
+  douban_score: number | null
+  imdb_score: number | null
+  synopsis: string | null
+  genres: string[]
+  region: string
+  release_date: string | null
+  directors: string[]
+  screenwriters: string[]
+  actors: string[]
+}
+
+export interface SearchResponse {
+  total: number
+  page: number
+  page_size: number
+  items: SearchResultItem[]
+}
+
+export interface SearchParams {
+  keyword?: string
+  director?: string
+  screenwriter?: string
+  actor?: string
+  page?: number
+  page_size?: number
+}
+
 export async function fetchDramas(params: DramaListParams): Promise<DramaListResponse> {
   const res = await api.get('/dramas', { params })
   return res.data
@@ -114,6 +151,11 @@ export async function fetchDramaDetail(id: number): Promise<DramaDetail> {
 
 export async function fetchHomeData(): Promise<HomeResponse> {
   const res = await api.get('/home')
+  return res.data
+}
+
+export async function fetchSearchResults(params: SearchParams): Promise<SearchResponse> {
+  const res = await api.get('/search', { params })
   return res.data
 }
 

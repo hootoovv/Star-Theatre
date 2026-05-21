@@ -24,7 +24,7 @@
           :prefix-icon="Search"
           clearable
           @keyup.enter="handleSearch"
-          @clear="handleSearch"
+          @clear="handleClear"
         />
         <el-button
           class="theme-toggle"
@@ -72,12 +72,12 @@ function goHome() {
 function handleSearch() {
   const keyword = searchKeyword.value.trim()
   if (keyword) {
-    router.push({ path: route.path === '/' ? '/电影' : route.path, query: { keyword } })
-  } else {
-    const query = { ...route.query }
-    delete query.keyword
-    router.push({ path: route.path, query })
+    router.push({ path: '/search', query: { keyword } })
   }
+}
+
+function handleClear() {
+  searchKeyword.value = ''
 }
 </script>
 

@@ -8,6 +8,14 @@
       </div>
 
       <template v-if="!loading && drama">
+        <!-- Back Button -->
+        <div class="top-bar">
+          <button class="back-btn" @click="goBack">
+            <el-icon><ArrowLeft /></el-icon>
+            <span>返回</span>
+          </button>
+        </div>
+
         <!-- Top Section: Cover + Info -->
         <div class="top-section">
           <div class="cover-wrapper">
@@ -27,15 +35,30 @@
             <div class="info-rows">
               <div v-if="drama.directors && drama.directors.length" class="info-row">
                 <span class="info-label">导演</span>
-                <span class="info-value">{{ drama.directors.join(' / ') }}</span>
+                <span class="info-value">
+                  <template v-for="(name, idx) in drama.directors" :key="'d'+idx">
+                    <span v-if="idx > 0" class="person-separator"> / </span>
+                    <a class="person-link" @click="searchPerson('director', name)">{{ name }}</a>
+                  </template>
+                </span>
               </div>
               <div v-if="drama.screenwriters && drama.screenwriters.length" class="info-row">
                 <span class="info-label">编剧</span>
-                <span class="info-value">{{ drama.screenwriters.join(' / ') }}</span>
+                <span class="info-value">
+                  <template v-for="(name, idx) in drama.screenwriters" :key="'s'+idx">
+                    <span v-if="idx > 0" class="person-separator"> / </span>
+                    <a class="person-link" @click="searchPerson('screenwriter', name)">{{ name }}</a>
+                  </template>
+                </span>
               </div>
               <div v-if="drama.actors && drama.actors.length" class="info-row">
                 <span class="info-label">演员</span>
-                <span class="info-value actors-value">{{ drama.actors.join(' / ') }}</span>
+                <span class="info-value actors-value">
+                  <template v-for="(name, idx) in drama.actors" :key="'a'+idx">
+                    <span v-if="idx > 0" class="person-separator"> / </span>
+                    <a class="person-link" @click="searchPerson('actor', name)">{{ name }}</a>
+                  </template>
+                </span>
               </div>
               <div v-if="drama.genres && drama.genres.length" class="info-row">
                 <span class="info-label">类型</span>
@@ -184,12 +207,13 @@
 
 <script setup lang="ts">
 import { ref, computed, onMounted, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { fetchDramaDetail, type DramaDetail } from '@/api'
-import { Loading, Link, CopyDocument, VideoPlay, Right, FolderOpened } from '@element-plus/icons-vue'
+import { Loading, Link, CopyDocument, VideoPlay, Right, FolderOpened, ArrowLeft } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 
 const route = useRoute()
+const router = useRouter()
 const drama = ref<DramaDetail | null>(null)
 const loading = ref(false)
 const activeResolution = ref('')
@@ -251,6 +275,14 @@ function getCloudByPlatform(plat: string) {
   return (drama.value?.cloud_drives || [])
     .filter(c => c.platform === plat)
     .sort((a, b) => (a.episode_index || 0) - (b.episode_index || 0))
+}
+
+function goBack() {
+  router.back()
+}
+
+function searchPerson(type: 'director' | 'screenwriter' | 'actor', name: string) {
+  router.push({ path: '/search', query: { [type]: name } })
 }
 
 async function loadDetail() {
@@ -348,6 +380,31 @@ onMounted(() => {
   padding: 80px 0;
 }
 
+/* Top Bar */
+.top-bar {
+  margin-bottom: 16px;
+}
+
+.back-btn {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 16px;
+  background-color: var(--bg-card);
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  color: var(--text-primary);
+  font-size: 14px;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.back-btn:hover {
+  color: var(--accent-color);
+  border-color: var(--accent-color);
+  background-color: rgba(230, 162, 60, 0.08);
+}
+
 /* Top Section */
 .top-section {
   display: flex;
@@ -406,7 +463,7 @@ onMounted(() => {
   line-height: 1.6;
 }
 
-/* 评分行单独设置为垂直居中对齐，让左侧“评分”标签与右侧多个评分项整体居中对齐 */
+/* 评分行单独设置为垂直居中对齐，让左侧"评分"标签与右侧多个评分项整体居中对齐 */
 .ratings-row {
   align-items: center;
 }
@@ -430,6 +487,23 @@ onMounted(() => {
   display: -webkit-box;
   -webkit-line-clamp: 3;
   -webkit-box-orient: vertical;
+}
+
+/* Person links */
+.person-link {
+  color: var(--link-color);
+  cursor: pointer;
+  text-decoration: none;
+  transition: color 0.2s;
+}
+
+.person-link:hover {
+  color: var(--accent-color);
+  text-decoration: underline;
+}
+
+.person-separator {
+  color: var(--text-muted);
 }
 
 .genre-tag {
