@@ -1,0 +1,24 @@
+html/
+cover/
+*.exe
+
+# IDE
+.vscode/
+
+# Database
+*.db
+*.db-shm
+*.db-wal
+
+# OS
+.DS_Store
+Thumbs.db
+
+.git/
+
+# LSP / Type checking
+.pytype/
+.mypy_cache/
+.dmypy.json
+dmypy.json
+.ruff_cache/
