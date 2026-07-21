@@ -1,6 +1,6 @@
 server:
   port: 8080
 database:
-  path: ../qnmp4.db
+  path: ../qwmp4.db
 cover:
   dir: ../cover

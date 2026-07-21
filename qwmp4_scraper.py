@@ -1,25 +1,25 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-qnmp4_scraper.py — qnmp4.com 全站剧目爬虫（增量版）
+qwmp4_scraper.py — qwmp4.com 全站剧目爬虫（增量版）
 =====================================================
 功能：
-  1. 爬取 5 个频道（电影/电视剧/综艺/动漫/短剧）所有分页中的剧目卡片
-  2. 增量爬取：始终从第1页开始，连续5页无新增卡片则提前结束
-  3. 增量下载：仅下载新增剧目卡片的详情 HTML 和封面图片
-  4. 从本地 HTML 提取结构化信息
-  5. 增量更新：新增剧目插入 DB，已有剧目更新元数据和资源链接
-  6. 支持键盘中断后优雅退出
+1. 爬取 5 个频道（电影/电视剧/综艺/动漫/短剧）所有分页中的剧目卡片
+2. 增量爬取：始终从第1页开始，连续5页无新增卡片则提前结束
+3. 增量下载：比对 cards.json 与本地文件，仅下载缺失的 HTML 和封面图片
+4. 从本地 HTML 提取结构化信息
+5. 增量更新：新增剧目插入 DB，已有剧目更新元数据和资源链接
+6. 支持键盘中断后优雅退出，支持断点续传下载
 
 用法：
-  python qnmp4_scraper.py              # 增量运行（爬取+下载+解析+入库）
-  python qnmp4_scraper.py --skip-crawl # 跳过爬取和下载，仅解析本地 HTML 并入库
-  python qnmp4_scraper.py --crawl-only # 仅爬取和下载，不解析入库
-  python qnmp4_scraper.py --test       # 测试模式：每频道只爬 2 页
-  python qnmp4_scraper.py --full       # 全量模式：忽略已有卡片，重新爬取所有页面
+python qwmp4_scraper.py             # 增量运行（爬取+下载+解析+入库）
+python qwmp4_scraper.py --skip-crawl # 跳过爬取和下载，仅解析本地 HTML 并入库
+python qwmp4_scraper.py --crawl-only # 仅爬取和下载，不解析入库
+python qwmp4_scraper.py --test       # 测试模式：每频道只爬 2 页
+python qwmp4_scraper.py --full       # 全量模式：忽略已有卡片，重新爬取所有页面
 
 依赖：
-  pip install requests beautifulsoup4 lxml
+pip install requests beautifulsoup4 lxml
 """
 
 import argparse
@@ -43,11 +43,11 @@ from requests.adapters import HTTPAdapter
 # ============================================================
 # 全局配置
 # ============================================================
-BASE_URL = "https://www.qnmp4.com"
+BASE_URL = "https://www.qwmp4.com"
 DOWNLOAD_DIR = Path(__file__).parent
 HTML_DIR = DOWNLOAD_DIR / "html"
 COVER_DIR = DOWNLOAD_DIR / "cover"
-DB_PATH = DOWNLOAD_DIR / "qnmp4.db"
+DB_PATH = DOWNLOAD_DIR / "qwmp4.db"
 PROGRESS_FILE = DOWNLOAD_DIR / "crawl_progress.json"
 
 # 频道映射：频道ID → 中文名
@@ -65,7 +65,7 @@ MAX_WORKERS_PARSE = 4
 
 # 请求配置
 REQUEST_TIMEOUT = 30
-REQUEST_DELAY = 0.3   # 每次频道翻页请求间隔（秒）
+REQUEST_DELAY = 0.3  # 每次频道翻页请求间隔（秒）
 RETRY_TIMES = 3
 
 # 批量提交大小（Phase 3 数据库写入）
@@ -73,7 +73,6 @@ BATCH_SIZE = 200
 
 # 全局退出标志（键盘中断时置 True）
 shutdown_flag = threading.Event()
-
 # 线程锁
 print_lock = threading.Lock()
 
@@ -153,17 +152,18 @@ def get_session():
     """每个线程独立的 requests.Session，配置连接池和自动重试"""
     if not hasattr(_thread_local, "session"):
         session = requests.Session()
-        session.headers.update({
-            "User-Agent": (
-                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-                "AppleWebKit/537.36 (KHTML, like Gecko) "
-                "Chrome/131.0.0.0 Safari/537.36"
-            ),
-            "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-            "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
-            "Referer": BASE_URL + "/",
-            "Cookie": "cf_clearance=pfMU.HEcOExNPCc0hFI5I9WrMwQBDK1AuUUePXgysOQ-1777732191-1.2.1.1-BnFaAuqW4jxCmgBkmnGQMmpUTdBfcY8Nd3d1ul8IV2nzPLwl5h1kh8t6B.jxng9bj1nsd1fBwVhqIR09s5xgNO7p9W2B0SuSpsGsqnAkdS.y4ve4ZrvVwIZL8EFA8ECKTsizKElDjBGJFqTn_f8zlXvHxZZT79o_CVJUFtjST0087Gvj9do7l5ANWuFuPTF3.iS7yhln_zy9puS.mxQLT6UBfBLCqdhB2tVU8DQo_McIMxa1JdouNDWTUsAdi9lrHdFu4HgDQIh8VlhjMcZd0A_Er4eWlaPh_jg3lNgcL7hkiKuiWCHL8Q_vQgoAJOIco1xPzs9Mqs0S2r._mLKmdQ"      
-        })
+        session.headers.update(
+            {
+                "User-Agent": (
+                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                    "AppleWebKit/537.36 (KHTML, like Gecko) "
+                    "Chrome/131.0.0.0 Safari/537.36"
+                ),
+                "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+                "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
+                "Referer": BASE_URL + "/",
+            }
+        )
         # 配置连接池：每个主机最多 10 个连接，总连接池 20
         adapter = HTTPAdapter(
             pool_connections=10,
@@ -172,7 +172,7 @@ def get_session():
                 total=RETRY_TIMES,
                 backoff_factor=0.5,
                 status_forcelist=[429, 500, 502, 503, 504],
-            )
+            ),
         )
         session.mount("https://", adapter)
         session.mount("http://", adapter)
@@ -208,9 +208,7 @@ CARDS_FILE = DOWNLOAD_DIR / "cards.json"
 
 def _atomic_write_json(filepath, data):
     """原子写入 JSON 文件：先写临时文件，再 rename，避免中断时写坏"""
-    tmp_fd, tmp_path = tempfile.mkstemp(
-        dir=str(filepath.parent), suffix=".tmp"
-    )
+    tmp_fd, tmp_path = tempfile.mkstemp(dir=str(filepath.parent), suffix=".tmp")
     try:
         with os.fdopen(tmp_fd, "w", encoding="utf-8") as f:
             json.dump(data, f, ensure_ascii=False, separators=(",", ":"))
@@ -280,9 +278,9 @@ def scrape_channel_page(channel_id, page_num):
 
     resp.encoding = "utf-8"
     soup = BeautifulSoup(resp.text, BS_PARSER)
-
     cards = []
     seen_ids = set()
+
     for li in soup.select("ul.content-list > li"):
         # 详情页链接
         a_tag = li.select_one(".li-img a[href*='/mv/']")
@@ -295,6 +293,7 @@ def scrape_channel_page(channel_id, page_num):
         match = RE_MOVIE_ID.search(href)
         if not match:
             continue
+
         movie_id = match.group(1)
         if movie_id in seen_ids:
             continue
@@ -322,16 +321,13 @@ INCREMENTAL_DUPLICATE_PAGE_LIMIT = 10
 def collect_all_cards(channel_id, cards_data, test_mode=False, full_mode=False):
     """
     增量爬取频道所有分页。
-
     策略：
-      - 始终从第1页开始爬取
-      - 对照 cards.json 中已有卡片判断是否新增
-      - 如果连续 INCREMENTAL_DUPLICATE_PAGE_LIMIT 页全部卡片均已存在，提前结束
-      - full_mode 下忽略已有卡片，从头全量爬取
+    - 始终从第1页开始爬取
+    - 对照 cards.json 中已有卡片判断是否新增
+    - 如果连续 INCREMENTAL_DUPLICATE_PAGE_LIMIT 页全部卡片均已存在，提前结束
+    - full_mode 下忽略已有卡片，从头全量爬取
 
-    返回 (all_cards, new_cards)：
-      - all_cards: 该频道所有卡片（包括已有+新增）
-      - new_cards: 本次新增的卡片列表
+    返回：本次新增的卡片列表（用于日志统计）
     """
     # 加载已有卡片
     existing_cards = [tuple(c) for c in cards_data.get(channel_id, [])]
@@ -346,17 +342,17 @@ def collect_all_cards(channel_id, cards_data, test_mode=False, full_mode=False):
     new_cards = []  # 本次新增的卡片
 
     safe_print(
-        f"  [频道{channel_id}] 从第1页开始爬取，"
+        f" [频道{channel_id}] 从第1页开始爬取，"
         f"已有 {len(existing_cards)} 张卡片"
         + (" [全量模式]" if full_mode else " [增量模式]")
     )
 
     while page_num <= max_pages and not shutdown_flag.is_set():
-        safe_print(f"  [频道{channel_id}] 正在爬取第 {page_num} 页...")
+        safe_print(f" [频道{channel_id}] 正在爬取第 {page_num} 页...")
         cards = scrape_channel_page(channel_id, page_num)
 
         if cards is None:
-            safe_print(f"  [频道{channel_id}] 第 {page_num} 页请求失败，跳过")
+            safe_print(f" [频道{channel_id}] 第 {page_num} 页请求失败，跳过")
             page_num += 1
             # 保存当前进度（即使请求失败也保存已有数据）
             cards_data[channel_id] = [list(c) for c in all_cards]
@@ -364,7 +360,7 @@ def collect_all_cards(channel_id, cards_data, test_mode=False, full_mode=False):
             continue
 
         if len(cards) == 0:
-            safe_print(f"  [频道{channel_id}] 第 {page_num} 页无内容，已到末尾")
+            safe_print(f" [频道{channel_id}] 第 {page_num} 页无内容，已到末尾")
             break
 
         # 去重（防止翻页重叠），统计新增
@@ -386,7 +382,7 @@ def collect_all_cards(channel_id, cards_data, test_mode=False, full_mode=False):
             consecutive_dup_pages = 0  # 全量模式下不提前结束
 
         safe_print(
-            f"  [频道{channel_id}] 第 {page_num} 页："
+            f" [频道{channel_id}] 第 {page_num} 页："
             f"本页新增 {page_new_count}/{len(cards)}，"
             f"累计 {len(all_cards)}，本次新增 {len(new_cards)}"
             + (
@@ -399,7 +395,7 @@ def collect_all_cards(channel_id, cards_data, test_mode=False, full_mode=False):
         # 增量模式下，连续多页全部已存在则提前结束
         if not full_mode and consecutive_dup_pages >= INCREMENTAL_DUPLICATE_PAGE_LIMIT:
             safe_print(
-                f"  [频道{channel_id}] 连续 {INCREMENTAL_DUPLICATE_PAGE_LIMIT} 页"
+                f" [频道{channel_id}] 连续 {INCREMENTAL_DUPLICATE_PAGE_LIMIT} 页"
                 f"全部卡片已存在，提前结束爬取"
             )
             break
@@ -412,16 +408,15 @@ def collect_all_cards(channel_id, cards_data, test_mode=False, full_mode=False):
         time.sleep(REQUEST_DELAY)
 
     safe_print(
-        f"  [频道{channel_id}] 收集完毕，共 {len(all_cards)} 张卡片，"
+        f" [频道{channel_id}] 收集完毕，共 {len(all_cards)} 张卡片，"
         f"本次新增 {len(new_cards)} 张"
     )
-    return all_cards, new_cards
+    return new_cards
 
 
 # ============================================================
-# 第二阶段：多线程下载 HTML 和封面图片（增量：仅下载新增卡片）
+# 第二阶段：多线程下载 HTML 和封面图片（改进版：基于 cards.json 断点续传）
 # ============================================================
-
 def _scan_existing_files(directory, extensions=None):
     """
     预扫描目录中已有文件的 stem 集合。
@@ -472,8 +467,12 @@ def download_cover_image(movie_id, cover_url, save_dir, existing_covers):
 
     ext_match = RE_COVER_EXT.search(cover_url)
     ext = ext_match.group(1).lower() if ext_match else "jpg"
-
     filepath = save_dir / f"{movie_id}.{ext}"
+
+    # 再次检查文件是否存在（防止内存集合未更新）
+    if filepath.exists():
+        existing_covers.add(movie_id)
+        return True
 
     resp = fetch_with_retry(cover_url)
     if not resp:
@@ -490,42 +489,33 @@ def download_cover_image(movie_id, cover_url, save_dir, existing_covers):
         return False
 
 
-def download_new_cards_for_channel(channel_id, channel_name, new_cards):
+def sync_channel_files(channel_id, channel_name, cards_list):
     """
-    多线程下载某频道新增卡片的 HTML 和封面。
-
-    增量策略：仅下载 new_cards 中的卡片对应的文件，
-    同时也检查文件是否已存在（处理部分下载的情况）。
+    检查指定频道的卡片，下载缺失的 HTML 和封面图片。
+    参数:
+        cards_list: 从 cards.json 加载的该频道所有卡片列表 [(movie_id, detail_url, cover_url), ...]
     """
     html_dir = HTML_DIR / channel_name
     cover_dir = COVER_DIR / channel_name
 
-    if not new_cards:
-        safe_print(f"  [{channel_name}] 无新增卡片，跳过下载")
-        return
-
-    # 预扫描已有文件（一次 I/O，后续 O(1) 查找）
+    # 1. 预扫描已有文件（一次 I/O，后续 O(1) 查找）
     existing_html = _scan_existing_files(html_dir, {".html"})
     existing_covers = _scan_existing_files(cover_dir, COVER_EXTS)
 
-    # 构建下载任务（仅新增卡片，同时检查文件存在性）
+    # 2. 筛选出需要下载的任务
     tasks = []
-    for movie_id, detail_url, cover_url in new_cards:
+    for movie_id, detail_url, cover_url in cards_list:
         if movie_id not in existing_html:
             tasks.append(("html", movie_id, detail_url, html_dir))
         if cover_url and movie_id not in existing_covers:
             tasks.append(("cover", movie_id, cover_url, cover_dir))
 
     if not tasks:
-        safe_print(
-            f"  [{channel_name}] {len(new_cards)} 张新增卡片的"
-            f" HTML 和封面均已下载完毕"
-        )
+        safe_print(f" [{channel_name}] 所有文件已存在，跳过下载")
         return
 
     safe_print(
-        f"  [{channel_name}] 新增 {len(new_cards)} 张卡片，"
-        f"待下载 {len(tasks)} 个文件 "
+        f" [{channel_name}] 待下载 {len(tasks)} 个文件 "
         f"(HTML: {sum(1 for t in tasks if t[0]=='html')}, "
         f"封面: {sum(1 for t in tasks if t[0]=='cover')})"
     )
@@ -547,8 +537,11 @@ def download_new_cards_for_channel(channel_id, channel_name, new_cards):
                     )
                 else:
                     future = executor.submit(
-                        download_cover_image, movie_id, url,
-                        save_dir, existing_covers
+                        download_cover_image,
+                        movie_id,
+                        url,
+                        save_dir,
+                        existing_covers,
                     )
                 futures[future] = task
 
@@ -556,7 +549,6 @@ def download_new_cards_for_channel(channel_id, channel_name, new_cards):
                 if shutdown_flag.is_set():
                     executor.shutdown(wait=False, cancel_futures=True)
                     break
-
                 task = futures[future]
                 task_type = task[0]
                 try:
@@ -576,31 +568,61 @@ def download_new_cards_for_channel(channel_id, channel_name, new_cards):
                 total = completed_html + completed_cover
                 if total > 0 and total % 50 == 0:
                     safe_print(
-                        f"  [{channel_name}] 进度："
+                        f" [{channel_name}] 进度："
                         f"{total}/{len(tasks)} "
                         f"(HTML: {completed_html}, 封面: {completed_cover})"
                     )
 
     except KeyboardInterrupt:
         shutdown_flag.set()
-        safe_print(f"  [{channel_name}] 键盘中断，正在退出...")
+        safe_print(f" [{channel_name}] 键盘中断，正在退出...")
 
     safe_print(
-        f"  [{channel_name}] 下载完成：HTML {completed_html}, "
+        f" [{channel_name}] 下载完成：HTML {completed_html}, "
         f"封面 {completed_cover}, 失败 {failed}"
     )
+
+
+def phase2_check_and_download():
+    """
+    第二阶段：读取 cards.json，比对本地文件，下载缺失的 HTML 和封面。
+    此逻辑独立于第一阶段的运行状态，支持中断后的断点续传。
+    """
+    safe_print("\n" + "=" * 60)
+    safe_print("第二阶段：检查 cards.json 并下载缺失文件")
+    safe_print("=" * 60)
+
+    cards_data = load_cards()
+    total_cards = sum(len(v) for v in cards_data.values())
+
+    if total_cards == 0:
+        safe_print(" 无卡片数据，跳过下载")
+        return
+
+    safe_print(f" 共 {total_cards} 张卡片记录，开始检查本地文件...")
+
+    for channel_id, channel_name in CHANNELS.items():
+        if shutdown_flag.is_set():
+            break
+
+        channel_cards = [tuple(c) for c in cards_data.get(channel_id, [])]
+        if not channel_cards:
+            safe_print(f" [{channel_name}] 无卡片记录，跳过")
+            continue
+
+        sync_channel_files(channel_id, channel_name, channel_cards)
+
+    safe_print("\n第二阶段完成")
 
 
 # ============================================================
 # 第三阶段：解析本地 HTML 文件，提取结构化信息
 # ============================================================
-
 def parse_alias_text(raw_text):
     """解析别名文本，适配多种分隔符"""
     text = raw_text.strip()
     if not text:
         return []
-
     # 优先按 " / " 分割（最常见）
     if " / " in text:
         parts = [p.strip() for p in text.split(" / ")]
@@ -617,19 +639,21 @@ def parse_alias_text(raw_text):
     else:
         # 无法识别分隔符，整段作为一个别名
         parts = [text]
-
     return [p for p in parts if p]
 
 
 def extract_rating_and_link(rating_div):
     """从评分 div 中提取各评分源的信息"""
     result = {
-        "douban_score": None, "douban_link": None,
-        "imdb_score": None, "imdb_link": None,
-        "mal_score": None, "mal_link": None,
-        "rottentomatoes_score": None, "rottentomatoes_link": None,
+        "douban_score": None,
+        "douban_link": None,
+        "imdb_score": None,
+        "imdb_link": None,
+        "mal_score": None,
+        "mal_link": None,
+        "rottentomatoes_score": None,
+        "rottentomatoes_link": None,
     }
-
     if not rating_div:
         return result
 
@@ -681,10 +705,14 @@ def extract_meta_info(soup):
         "release_location": None,
         "duration": None,
         "aliases": [],
-        "douban_score": None, "douban_link": None,
-        "imdb_score": None, "imdb_link": None,
-        "mal_score": None, "mal_link": None,
-        "rottentomatoes_score": None, "rottentomatoes_link": None,
+        "douban_score": None,
+        "douban_link": None,
+        "imdb_score": None,
+        "imdb_link": None,
+        "mal_score": None,
+        "mal_link": None,
+        "rottentomatoes_score": None,
+        "rottentomatoes_link": None,
         "synopsis": None,
         "cover_ext": None,
     }
@@ -732,53 +760,48 @@ def extract_meta_info(soup):
         # 获取 label 后的剩余文本（不修改 soup）
         full_text = div.get_text(strip=True)
         label_with_colon = label_span.get_text(strip=True)
-        remaining_text = full_text[len(label_with_colon):].strip()
+        remaining_text = full_text[len(label_with_colon) :].strip()
 
         # 获取所有 <a> 标签
         links = div.find_all("a")
 
         if label_text == "导演":
-            info["directors"] = [a.get_text(strip=True) for a in links
-                                 if a.get_text(strip=True)]
-
+            info["directors"] = [
+                a.get_text(strip=True) for a in links if a.get_text(strip=True)
+            ]
         elif label_text == "编剧":
-            info["screenwriters"] = [a.get_text(strip=True) for a in links
-                                     if a.get_text(strip=True)]
-
+            info["screenwriters"] = [
+                a.get_text(strip=True) for a in links if a.get_text(strip=True)
+            ]
         elif label_text == "主演":
-            info["actors"] = [a.get_text(strip=True) for a in links
-                              if a.get_text(strip=True)]
-
+            info["actors"] = [
+                a.get_text(strip=True) for a in links if a.get_text(strip=True)
+            ]
         elif label_text == "类型":
-            info["genres"] = [a.get_text(strip=True) for a in links
-                              if a.get_text(strip=True)]
-
+            info["genres"] = [
+                a.get_text(strip=True) for a in links if a.get_text(strip=True)
+            ]
         elif label_text == "地区":
             if links:
                 info["region"] = links[0].get_text(strip=True)
             elif remaining_text:
                 info["region"] = remaining_text
-
         elif label_text == "语言":
             if links:
                 lang_text = links[0].get_text(strip=True)
                 info["language"] = lang_text if lang_text else None
             elif remaining_text:
                 info["language"] = remaining_text if remaining_text else None
-
         elif label_text == "上映":
             # 格式：YYYY-MM-DD(Location) 或 YYYY-MM-DD 或 YYYY
             release_match = RE_RELEASE.match(remaining_text)
             if release_match:
                 info["release_date"] = release_match.group(1) or None
                 info["release_location"] = release_match.group(2) or None
-
         elif label_text == "片长":
             info["duration"] = remaining_text or None
-
         elif label_text == "又名":
             info["aliases"] = parse_alias_text(remaining_text)
-
         elif label_text == "评分":
             ratings = extract_rating_and_link(div)
             info.update(ratings)
@@ -855,13 +878,11 @@ def extract_online_play(soup):
 def extract_magnet_links(soup):
     """提取迅雷（磁力）下载链接。返回 [(resolution, episode_index, url, display_name), ...]"""
     results = []
-
     url_div = soup.select_one("div#url")
     if not url_div:
         return results
 
     down_links = url_div.select("div.down-link")
-
     for dl in down_links:
         # 判断是否为迅雷下载区域
         first_link = dl.select_one("a.folder")
@@ -884,7 +905,9 @@ def extract_magnet_links(soup):
         # 获取各分辨率的下载列表
         content_lists = dl.select("div.down-list ul.content")
         for idx, ul in enumerate(content_lists):
-            resolution = tab_names[idx] if idx < len(tab_names) else f"分辨率{idx+1}"
+            resolution = (
+                tab_names[idx] if idx < len(tab_names) else f"分辨率{idx+1}"
+            )
             for li in ul.find_all("li", class_="down-list2"):
                 a = li.select_one("a.folder")
                 if not a:
@@ -892,7 +915,6 @@ def extract_magnet_links(soup):
                 magnet_url = a.get("href", "")
                 if not magnet_url.startswith("magnet:"):
                     continue
-
                 # 从标题中提取集数信息
                 display_name = a.get("title", "") or a.get_text(strip=True)
                 ep_index = _extract_episode_index(display_name)
@@ -907,13 +929,11 @@ def extract_magnet_links(soup):
 def extract_cloud_drive_links(soup):
     """提取网盘下载链接。返回 [(platform_name, episode_index, url, display_name), ...]"""
     results = []
-
     url_div = soup.select_one("div#url")
     if not url_div:
         return results
 
     down_links = url_div.select("div.down-link")
-
     for dl in down_links:
         first_link = dl.select_one("a.folder")
         if not first_link:
@@ -934,7 +954,9 @@ def extract_cloud_drive_links(soup):
 
         content_lists = dl.select("div.down-list ul.content")
         for idx, ul in enumerate(content_lists):
-            platform = tab_names[idx] if idx < len(tab_names) else f"网盘{idx+1}"
+            platform = (
+                tab_names[idx] if idx < len(tab_names) else f"网盘{idx+1}"
+            )
             for li in ul.find_all("li", class_="down-list2"):
                 a = li.select_one("a.folder")
                 if not a:
@@ -942,10 +964,8 @@ def extract_cloud_drive_links(soup):
                 cloud_url = a.get("href", "")
                 if not cloud_url or cloud_url.startswith("magnet:"):
                     continue
-
                 display_name = a.get("title", "") or a.get_text(strip=True)
                 ep_index = _extract_episode_index(display_name)
-
                 results.append((platform, ep_index, cloud_url, display_name))
 
     return results
@@ -955,7 +975,6 @@ def _extract_episode_index(title):
     """从磁力链接或网盘链接标题中提取集数索引"""
     if not title:
         return None
-
     for pat in EP_PATTERNS:
         m = pat.search(title)
         if m:
@@ -963,7 +982,6 @@ def _extract_episode_index(title):
             if len(m.groups()) > 1 and m.group(2):
                 return None  # 合集标记为空
             return int(m.group(1))
-
     return None
 
 
@@ -1020,7 +1038,6 @@ def parse_episode_count(episode_status):
 # ============================================================
 # 第四阶段：SQLite 数据库操作（支持增量更新）
 # ============================================================
-
 DB_SCHEMA = """
 -- 剧目表
 CREATE TABLE IF NOT EXISTS drama (
@@ -1117,7 +1134,6 @@ CREATE TABLE IF NOT EXISTS cloud_drive (
 );
 
 -- ====== 关系表 ======
-
 CREATE TABLE IF NOT EXISTS drama_director (
     drama_id INTEGER NOT NULL,
     director_id INTEGER NOT NULL,
@@ -1223,6 +1239,7 @@ class DatabaseManager:
         self.db_path = str(db_path)
         self.conn = None
         self.cursor = None
+
         # 实体 ID 缓存：table -> {name_value: id}
         self._cache = {
             "director": {},
@@ -1231,11 +1248,12 @@ class DatabaseManager:
             "genre": {},
             "region": {},
             "language": {},
-            "alias": {},       # alias_name -> id
+            "alias": {},  # alias_name -> id
             "online_url": {},  # url -> id
             "magnet_url": {},  # url -> id
-            "cloud_drive": {}, # url -> id
+            "cloud_drive": {},  # url -> id
         }
+
         # 已处理的 drama origin_id 集合（避免重复插入）
         self._drama_ids = set()
 
@@ -1332,7 +1350,7 @@ class DatabaseManager:
             if row:
                 cache[name_value] = row[0]
                 return row[0]
-            return None
+        return None
 
     def get_or_create_url_record(self, table, url, **extra_cols):
         """
@@ -1367,7 +1385,7 @@ class DatabaseManager:
             if row:
                 cache[url] = row[0]
                 return row[0]
-            return None
+        return None
 
     def _update_drama(self, drama_id, data):
         """
@@ -1443,7 +1461,6 @@ class DatabaseManager:
     def save_drama(self, data):
         """
         保存单条剧目的完整数据（增量：新增插入，已有更新）。
-
         - 新增剧目：插入 drama 记录 + 所有关系
         - 已有剧目：更新元数据 + 补充新的关系（不删除旧关系）
         """
@@ -1460,7 +1477,8 @@ class DatabaseManager:
             episode_count = parse_episode_count(meta.get("episode_status"))
 
             try:
-                self.cursor.execute("""
+                self.cursor.execute(
+                    """
                     INSERT OR IGNORE INTO drama (
                         channel_type, title, year, episode_count, episode_status,
                         update_time, release_date, release_location, duration,
@@ -1468,28 +1486,30 @@ class DatabaseManager:
                         mal_score, mal_link, rottentomatoes_score, rottentomatoes_link,
                         synopsis, cover_filename, origin_id
                     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """, (
-                    channel_name,
-                    meta.get("title"),
-                    meta.get("year"),
-                    episode_count,
-                    meta.get("episode_status"),
-                    meta.get("update_time"),
-                    meta.get("release_date"),
-                    meta.get("release_location"),
-                    meta.get("duration"),
-                    meta.get("douban_score"),
-                    meta.get("douban_link"),
-                    meta.get("imdb_score"),
-                    meta.get("imdb_link"),
-                    meta.get("mal_score"),
-                    meta.get("mal_link"),
-                    meta.get("rottentomatoes_score"),
-                    meta.get("rottentomatoes_link"),
-                    meta.get("synopsis"),
-                    cover_filename,
-                    movie_id,
-                ))
+                    """,
+                    (
+                        channel_name,
+                        meta.get("title"),
+                        meta.get("year"),
+                        episode_count,
+                        meta.get("episode_status"),
+                        meta.get("update_time"),
+                        meta.get("release_date"),
+                        meta.get("release_location"),
+                        meta.get("duration"),
+                        meta.get("douban_score"),
+                        meta.get("douban_link"),
+                        meta.get("imdb_score"),
+                        meta.get("imdb_link"),
+                        meta.get("mal_score"),
+                        meta.get("mal_link"),
+                        meta.get("rottentomatoes_score"),
+                        meta.get("rottentomatoes_link"),
+                        meta.get("synopsis"),
+                        cover_filename,
+                        movie_id,
+                    ),
+                )
             except sqlite3.IntegrityError:
                 pass
 
@@ -1501,6 +1521,7 @@ class DatabaseManager:
                 return
             drama_id = row[0]
             self._drama_ids.add(movie_id)
+
         else:
             # ===== 已有剧目：更新元数据 =====
             self.cursor.execute(
@@ -1592,8 +1613,7 @@ class DatabaseManager:
             if not url:
                 continue
             online_id = self.get_or_create_url_record(
-                "online_url", url,
-                platform=platform, episode_index=ep_index,
+                "online_url", url, platform=platform, episode_index=ep_index
             )
             if online_id:
                 self.cursor.execute(
@@ -1606,8 +1626,10 @@ class DatabaseManager:
             if not url:
                 continue
             magnet_id = self.get_or_create_url_record(
-                "magnet_url", url,
-                resolution=resolution, episode_index=ep_index,
+                "magnet_url",
+                url,
+                resolution=resolution,
+                episode_index=ep_index,
                 display_name=display_name,
             )
             if magnet_id:
@@ -1621,8 +1643,10 @@ class DatabaseManager:
             if not url:
                 continue
             cloud_id = self.get_or_create_url_record(
-                "cloud_drive", url,
-                platform=platform, episode_index=ep_index,
+                "cloud_drive",
+                url,
+                platform=platform,
+                episode_index=ep_index,
                 display_name=display_name,
             )
             if cloud_id:
@@ -1650,12 +1674,12 @@ def init_database():
 # 主流程
 # ============================================================
 
+
 def phase1_collect_cards(test_mode=False, full_mode=False):
     """
     第一阶段：增量收集所有频道卡片链接。
-
     始终从第1页开始爬取，如果连续5页全部卡片均已存在于 cards.json，
-    则提前结束该频道的爬取。返回 (all_cards, new_cards_map)。
+    则提前结束该频道的爬取。
     """
     safe_print("=" * 60)
     safe_print("第一阶段：增量收集频道卡片链接")
@@ -1664,71 +1688,23 @@ def phase1_collect_cards(test_mode=False, full_mode=False):
     # 加载已持久化的卡片数据
     cards_data = load_cards()
 
-    all_cards = {}      # channel_id -> [(movie_id, detail_url, cover_url), ...]
-    new_cards_map = {}  # channel_id -> [new_card_tuples]
-
     for channel_id, channel_name in CHANNELS.items():
         if shutdown_flag.is_set():
             break
-
         safe_print(f"\n[频道 {channel_name}] 开始增量收集卡片...")
-        cards, new_cards = collect_all_cards(
+        collect_all_cards(
             channel_id, cards_data, test_mode=test_mode, full_mode=full_mode
         )
-        all_cards[channel_id] = cards
-        new_cards_map[channel_id] = new_cards
-        safe_print(
-            f"[频道 {channel_name}] 共 {len(cards)} 张卡片，"
-            f"新增 {len(new_cards)} 张"
-        )
 
-    return all_cards, new_cards_map
+    safe_print("\n第一阶段完成")
 
 
-def phase2_download(new_cards_map):
-    """
-    第二阶段：多线程下载新增卡片的 HTML 和封面。
-
-    仅下载 Phase 1 中检测到的新增卡片对应的文件，
-    不重复下载已有卡片的资源。
-    """
-    safe_print("\n" + "=" * 60)
-    safe_print("第二阶段：增量下载新增卡片的 HTML 和封面")
-    safe_print("=" * 60)
-
-    total_new = sum(len(v) for v in new_cards_map.values())
-    if total_new == 0:
-        safe_print("  无新增卡片，跳过下载阶段")
-        return
-
-    safe_print(f"  共 {total_new} 张新增卡片待处理")
-
-    for channel_id, channel_name in CHANNELS.items():
-        if shutdown_flag.is_set():
-            break
-
-        new_cards = new_cards_map.get(channel_id, [])
-        if not new_cards:
-            safe_print(f"  [{channel_name}] 无新增卡片，跳过")
-            continue
-
-        safe_print(
-            f"\n[频道 {channel_name}] "
-            f"开始下载 {len(new_cards)} 个新增剧目的 HTML 和封面..."
-        )
-        download_new_cards_for_channel(channel_id, channel_name, new_cards)
-
-    safe_print("\n第二阶段完成")
-
-
-def phase3_parse_and_save(progress, new_card_ids_map=None, test_mode=False):
+def phase3_parse_and_save(progress, test_mode=False):
     """
     第三阶段：解析本地 HTML 并增量保存到数据库。
-
     增量策略：
-      - 如果提供了 new_card_ids_map，仅解析新增卡片的 HTML
-      - 否则解析所有尚未入库的 HTML 文件
-      - 已有剧目更新元数据和资源链接，新剧目插入
+    - 仅解析尚未入库的 HTML 文件
+    - 已有剧目更新元数据和资源链接，新剧目插入
     """
     safe_print("\n" + "=" * 60)
     safe_print("第三阶段：解析 HTML 并增量保存到数据库")
@@ -1749,53 +1725,36 @@ def phase3_parse_and_save(progress, new_card_ids_map=None, test_mode=False):
 
             html_dir = HTML_DIR / channel_name
             if not html_dir.exists():
-                safe_print(f"  [{channel_name}] HTML 目录不存在，跳过")
+                safe_print(f" [{channel_name}] HTML 目录不存在，跳过")
                 continue
 
             # 确定待解析的 HTML 文件列表
-            if new_card_ids_map and channel_id in new_card_ids_map:
-                # 增量模式：仅解析新增卡片的 HTML
-                new_ids = set(new_card_ids_map[channel_id])
-                pending_files = []
-                for movie_id in new_ids:
-                    html_path = html_dir / f"{movie_id}.html"
-                    if html_path.exists():
-                        pending_files.append(html_path)
-                    else:
-                        safe_print(f"  [{channel_name}] HTML 文件缺失: {movie_id}.html")
+            html_files = sorted(html_dir.glob("*.html"))
+            if not html_files:
+                safe_print(f" [{channel_name}] 无 HTML 文件，跳过")
+                continue
 
-                safe_print(
-                    f"\n  [{channel_name}] 新增 {len(new_ids)} 张卡片，"
-                    f"找到 {len(pending_files)} 个 HTML 文件待解析"
-                )
-            else:
-                # 回退模式：解析所有未入库的 HTML
-                html_files = sorted(html_dir.glob("*.html"))
-                if not html_files:
-                    safe_print(f"  [{channel_name}] 无 HTML 文件，跳过")
-                    continue
+            # 从数据库检查已解析的
+            already_parsed = set(parsed_progress.get(channel_id, []))
+            db.cursor.execute(
+                "SELECT origin_id FROM drama WHERE channel_type = ?",
+                (channel_name,),
+            )
+            db_parsed = {row[0] for row in db.cursor.fetchall()}
+            already_parsed.update(db_parsed)
 
-                # 从数据库检查已解析的
-                already_parsed = set(parsed_progress.get(channel_id, []))
-                db.cursor.execute(
-                    "SELECT origin_id FROM drama WHERE channel_type = ?",
-                    (channel_name,),
-                )
-                db_parsed = {row[0] for row in db.cursor.fetchall()}
-                already_parsed.update(db_parsed)
+            pending_files = [
+                f for f in html_files if f.stem not in already_parsed
+            ]
 
-                pending_files = [
-                    f for f in html_files if f.stem not in already_parsed
-                ]
-
-                safe_print(
-                    f"\n  [{channel_name}] 共 {len(html_files)} 个 HTML，"
-                    f"已解析 {len(already_parsed)}，待解析 {len(pending_files)}"
-                )
+            safe_print(
+                f"\n [{channel_name}] 共 {len(html_files)} 个 HTML，"
+                f"已解析 {len(already_parsed)}，待解析 {len(pending_files)}"
+            )
 
             if test_mode:
                 pending_files = pending_files[:10]
-                safe_print(f"  [测试模式] 仅解析前 10 个")
+                safe_print(f" [测试模式] 仅解析前 10 个")
 
             if not pending_files:
                 continue
@@ -1850,7 +1809,7 @@ def phase3_parse_and_save(progress, new_card_ids_map=None, test_mode=False):
                                 elapsed = time.time() - start_time
                                 speed = total_parsed / elapsed if elapsed > 0 else 0
                                 safe_print(
-                                    f"    [{channel_name}] 已保存 {len(batch)} 条 "
+                                    f" [{channel_name}] 已保存 {len(batch)} 条 "
                                     f"(累计 {total_parsed}, 新增 {total_inserted}, "
                                     f"更新 {total_updated}, {speed:.1f} 条/秒)"
                                 )
@@ -1859,15 +1818,14 @@ def phase3_parse_and_save(progress, new_card_ids_map=None, test_mode=False):
                                 db.conn.rollback()
 
                             _update_parse_progress(
-                                progress, parsed_progress,
-                                channel_id, completed_ids,
+                                progress, parsed_progress, channel_id, completed_ids
                             )
                             batch = []
                             completed_ids = []
 
             except KeyboardInterrupt:
                 shutdown_flag.set()
-                safe_print(f"  [{channel_name}] 键盘中断，正在保存...")
+                safe_print(f" [{channel_name}] 键盘中断，正在保存...")
 
             # 保存剩余
             if batch:
@@ -1877,7 +1835,7 @@ def phase3_parse_and_save(progress, new_card_ids_map=None, test_mode=False):
                     db.commit()
                     total_parsed += len(batch)
                     safe_print(
-                        f"    [{channel_name}] 已保存 {len(batch)} 条 "
+                        f" [{channel_name}] 已保存 {len(batch)} 条 "
                         f"(累计 {total_parsed}, 新增 {total_inserted}, "
                         f"更新 {total_updated})"
                     )
@@ -1892,12 +1850,12 @@ def phase3_parse_and_save(progress, new_card_ids_map=None, test_mode=False):
             if total_parsed > 0:
                 elapsed = time.time() - start_time
                 safe_print(
-                    f"  [{channel_name}] 解析完成：{total_parsed} 条 "
+                    f" [{channel_name}] 解析完成：{total_parsed} 条 "
                     f"(新增 {total_inserted}, 更新 {total_updated})，"
                     f"耗时 {elapsed:.1f} 秒"
                 )
             else:
-                safe_print(f"  [{channel_name}] 解析完成，无新数据")
+                safe_print(f" [{channel_name}] 解析完成，无新数据")
 
     finally:
         db.close()
@@ -1917,84 +1875,80 @@ def _update_parse_progress(progress, parsed_progress, channel_id, completed_ids)
 
 
 def main():
-    parser = argparse.ArgumentParser(description="qnmp4.com 全站剧目爬虫（增量版）")
+    parser = argparse.ArgumentParser(description="qwmp4.com 全站剧目爬虫（增量版）")
     parser.add_argument(
-        "--skip-crawl", action="store_true",
-        help="跳过爬取和下载，仅解析本地 HTML 并入库"
+        "--skip-crawl",
+        action="store_true",
+        help="跳过爬取和下载，仅解析本地 HTML 并入库",
     )
     parser.add_argument(
-        "--crawl-only", action="store_true",
-        help="仅爬取和下载，不解析入库"
+        "--crawl-only",
+        action="store_true",
+        help="仅爬取和下载，不解析入库",
     )
     parser.add_argument(
-        "--test", action="store_true",
-        help="测试模式：每频道只爬 2 页，仅解析 10 个 HTML"
+        "--test",
+        action="store_true",
+        help="测试模式：每频道只爬 2 页，仅解析 10 个 HTML",
     )
     parser.add_argument(
-        "--full", action="store_true",
-        help="全量模式：忽略已有卡片，重新爬取所有页面"
+        "--full",
+        action="store_true",
+        help="全量模式：忽略已有卡片，重新爬取所有页面",
     )
     args = parser.parse_args()
 
     safe_print("=" * 60)
-    safe_print("qnmp4.com 全站剧目爬虫（增量版）")
+    safe_print("qwmp4.com 全站剧目爬虫（增量版）")
     safe_print(f"测试模式: {'是' if args.test else '否'}")
     safe_print(f"全量模式: {'是' if args.full else '否'}")
     safe_print(f"跳过爬取: {'是' if args.skip_crawl else '否'}")
     safe_print(f"仅爬取: {'是' if args.crawl_only else '否'}")
     safe_print("=" * 60)
 
-    # 加载进度
     progress = load_progress()
 
-    new_card_ids_map = None  # {channel_id: [movie_id, ...]}
-
     if not args.skip_crawl:
-        # 第一阶段：增量收集卡片
-        all_cards, new_cards_map = phase1_collect_cards(
-            test_mode=args.test, full_mode=args.full
-        )
+        # 第一阶段：增量收集卡片（更新 cards.json）
+        phase1_collect_cards(test_mode=args.test, full_mode=args.full)
 
-        # 提取新增卡片的 ID 集合（供 Phase 2 和 Phase 3 使用）
-        new_card_ids_map = {
-            channel_id: [card[0] for card in new_cards]
-            for channel_id, new_cards in new_cards_map.items()
-        }
-
-        total_new = sum(len(v) for v in new_cards_map.values())
-        safe_print(f"\n[汇总] 全频道新增卡片: {total_new} 张")
-
-        if not shutdown_flag.is_set():
-            # 第二阶段：增量下载
-            phase2_download(new_cards_map)
-    else:
-        safe_print("[跳过爬取] 使用本地已有的 HTML 和封面文件")
+    if not shutdown_flag.is_set():
+        # 第二阶段：比对 cards.json 和本地文件，下载缺失内容
+        phase2_check_and_download()
 
     if not args.crawl_only and not shutdown_flag.is_set():
         # 第三阶段：增量解析和保存
-        phase3_parse_and_save(
-            progress,
-            new_card_ids_map=new_card_ids_map,
-            test_mode=args.test,
-        )
+        phase3_parse_and_save(progress, test_mode=args.test)
 
     # 打印统计
     safe_print("\n" + "=" * 60)
     safe_print("运行统计")
     safe_print("=" * 60)
+
+    cards_data = load_cards()
     for channel_id, channel_name in CHANNELS.items():
+        channel_cards = cards_data.get(channel_id, [])
         html_dir = HTML_DIR / channel_name
         cover_dir = COVER_DIR / channel_name
-        html_count = len(list(html_dir.glob("*.html"))) if html_dir.exists() else 0
-        cover_count = len(list(cover_dir.iterdir())) if cover_dir.exists() else 0
-        safe_print(f"  {channel_name}: {html_count} 个 HTML, {cover_count} 张封面")
+
+        html_count = (
+            len(list(html_dir.glob("*.html"))) if html_dir.exists() else 0
+        )
+        cover_count = (
+            len(list(cover_dir.iterdir())) if cover_dir.exists() else 0
+        )
+
+        safe_print(
+            f" {channel_name}: 卡片 {len(channel_cards)}, "
+            f"HTML {html_count}, 封面 {cover_count}"
+        )
 
     if DB_PATH.exists():
         conn = sqlite3.connect(str(DB_PATH))
         cursor = conn.cursor()
         cursor.execute("SELECT COUNT(*) FROM drama")
         drama_count = cursor.fetchone()[0]
-        safe_print(f"  数据库: {drama_count} 条剧目记录")
+        safe_print(f" 数据库: {drama_count} 条剧目记录")
         conn.close()
 
     if shutdown_flag.is_set():

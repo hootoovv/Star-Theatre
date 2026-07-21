@@ -32,7 +32,7 @@ func Load(configPath string) *Config {
 			Port: 8080,
 		},
 		Database: DatabaseConfig{
-			Path: "./qnmp4.db",
+			Path: "./qwmp4.db",
 		},
 		Cover: CoverConfig{
 			Dir: "./cover",

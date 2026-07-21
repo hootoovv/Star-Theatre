@@ -1,20 +1,20 @@
-1. 访问https://www.qnmp4.com网站的5个类型频道页面：
-https://www.qnmp4.com/vt/1.html（电影）。
-https://www.qnmp4.com/vt/2.html（电视剧）；
-https://www.qnmp4.com/vt/3.html（综艺）；
-https://www.qnmp4.com/vt/4.html（动漫）；
-https://www.qnmp4.com/vt/30.html（短剧）。
+1. 访问https://www.qwmp4.com网站的5个类型频道页面：
+https://www.qwmp4.com/vt/1.html（电影）。
+https://www.qwmp4.com/vt/2.html（电视剧）；
+https://www.qwmp4.com/vt/3.html（综艺）；
+https://www.qwmp4.com/vt/4.html（动漫）；
+https://www.qwmp4.com/vt/30.html（短剧）。
 分析网页结构，生成一个Python程序将浏览各个频道下所有分页页面中每张剧目卡片所指向的html文件url和剧照图片url。将剧目详情页保存到html/<类型>目录下的html文件中，文件名为原链接中指向的文件名。需要自动翻页并保存所有页面中的所有卡片对于的html文件和封面图片。例如：1.html及其各个分页页面中的卡片对应的剧目html保存到html/电影目录下。2.html及其各个分页页面中的卡片对应的剧目html保存到html/电视剧目录下。。。
 下载并保存剧照图片到cover/<类型>目录下的html同名的图片文件中。例如：当剧目详情页保存到html/电视剧/470396.html文件中时，其剧照图片地址为：https://i1.vvmp4.com/upload/vod/20251230-1/fb29f93b2dcb62d99756ec43c8cd3f76.jpg，将图片保存到cover/电视剧/470396.jpg(保持原图片的扩展名：jpg，webp等)
 2. 多线程下载html和图片文件，支持键盘中断后，下次运行时从中断的位置频道和分页中的继续处理后继剧目卡片。
 3. 将所有5个初始页面及其所有子页面中所有卡片指向的html全部按要求保存到本地后，继续对每个保存在本地html文件进行读取和信息提取。
 4. 从每个html文件中提取信息：剧名，年份，集数，更新时间，导演（可能多人），编剧（可能多人），主演（可能多人），类型（可能多种），地区，语言，上映日期，上映地点，片长，别名（可能多个），豆瓣评分，豆瓣链接，IMDB评分，IMDB链接，MAL评分，MAL链接，烂番茄评分，烂番茄链接，完整剧集介绍。在线播放地址（多平台，多集）。迅雷（BT）下载地址（多分辨率，多个磁链地址。网盘下载地址（多网盘，多个地址）。
 至少参考以下不同频道下的几个详情html文件来分析页面结构，来保证在进行一步时能够处理各个html文件中dom结构的兼容性和自动适配（例如有个页面剧目别名是用逗号分隔的，有的是斜杆、竖线或&分隔的，纯中文时可能是空格分隔的。请尽量适配，保证信息提取的成功率）。
-https://www.qnmp4.com/mv/470396.html
-https://www.qnmp4.com/mv/412347.html （MAL）
-https://www.qnmp4.com/mv/311929.html （烂番茄）
-https://www.qnmp4.com/mv/496871.html （包含英文）
-https://www.qnmp4.com/mv/497831.html （短剧）
+https://www.qwmp4.com/mv/470396.html
+https://www.qwmp4.com/mv/412347.html （MAL）
+https://www.qwmp4.com/mv/311929.html （烂番茄）
+https://www.qwmp4.com/mv/496871.html （包含英文）
+https://www.qwmp4.com/mv/497831.html （短剧）
 5. 将上一步中提取的信息保存到sqlite数据库中。要求提供剧目表，导演表，编剧表，演员表，类型表，别名表，在线地址表，磁力链接表，网盘表，以及各种关系表：剧目-导演，剧目-编剧等。以下列出各个表格的字段：
 剧目表 - 包含：id，类型（电影，电视剧，综艺，动漫，短剧共5种），剧名，年份，集数，更新时间，上映日期，上映地点，片长，豆瓣评分，豆瓣链接，IMDB评分，IMDB链接，MAL评分，MAL链接，烂番茄评分，烂番茄链接，完整剧集介绍，剧照文件名(文件名为原网址中剧目ID，扩展名同url链接中的扩展名)，原网址中剧目ID（html文件名，不包含扩展名）。
 导演表 - 包含：id，名字

@@ -44,7 +44,7 @@
 
 ```
 startheatre-v1/
-├── qnmp4_scraper.py          # Python 数据采集器（4 阶段流水线）
+├── qwmp4_scraper.py          # Python 数据采集器（4 阶段流水线）
 ├── server/                   # Go 后端服务
 │   ├── main.go               # 入口：加载配置、初始化数据库、嵌入前端、启动服务
 │   ├── config.yaml           # 服务配置文件
@@ -167,7 +167,7 @@ GET /api/home
 
 ## 数据采集器
 
-`qnmp4_scraper.py` 是一个生产级的数据采集器，采用 4 阶段流水线架构，全面支持增量爬取、增量下载和增量更新。
+`qwmp4_scraper.py` 是一个生产级的数据采集器，采用 4 阶段流水线架构，全面支持增量爬取、增量下载和增量更新。
 
 ### 4 阶段流水线
 
@@ -206,19 +206,19 @@ GET /api/home
 
 ```bash
 # 增量运行（默认模式：爬取+下载+解析+入库，仅处理新增内容）
-python qnmp4_scraper.py
+python qwmp4_scraper.py
 
 # 全量运行（忽略已有卡片，从头爬取所有页面）
-python qnmp4_scraper.py --full
+python qwmp4_scraper.py --full
 
 # 跳过采集阶段（仅解析已有 HTML + 写入数据库）
-python qnmp4_scraper.py --skip-crawl
+python qwmp4_scraper.py --skip-crawl
 
 # 仅采集（下载 HTML 和封面，不解析）
-python qnmp4_scraper.py --crawl-only
+python qwmp4_scraper.py --crawl-only
 
 # 测试模式（少量数据验证）
-python qnmp4_scraper.py --test
+python qwmp4_scraper.py --test
 ```
 
 ### 定期运行建议
@@ -227,12 +227,12 @@ python qnmp4_scraper.py --test
 
 ```bash
 # 每天凌晨 3 点增量更新
-0 3 * * * cd /path/to/startheatre-v1 && python3 qnmp4_scraper.py >> /var/log/startheatre-crawl.log 2>&1
+0 3 * * * cd /path/to/startheatre-v1 && python3 qwmp4_scraper.py >> /var/log/startheatre-crawl.log 2>&1
 ```
 
 增量模式下，如果没有新内容，爬取阶段会在每个频道前几页就提前结束，整个过程非常快速。有新内容时，只会下载和解析新增的部分，不会重复处理已有数据。
 
-**输出：** `qnmp4.db`（SQLite 数据库）、`html/`（原始 HTML）、`cover/`（封面图片）、`cards.json`（卡片索引）、`crawl_progress.json`（解析进度）
+**输出：** `qwmp4.db`（SQLite 数据库）、`html/`（原始 HTML）、`cover/`（封面图片）、`cards.json`（卡片索引）、`crawl_progress.json`（解析进度）
 
 ---
 
@@ -251,9 +251,9 @@ python qnmp4_scraper.py --test
 pip install requests beautifulsoup4 lxml
 
 # 运行采集器
-python qnmp4_scraper.py
+python qwmp4_scraper.py
 
-# 产出文件：qnmp4.db、cover/
+# 产出文件：qwmp4.db、cover/
 ```
 
 ### 2. 前端构建
@@ -308,7 +308,7 @@ server:
   port: 8080           # 服务端口
 
 database:
-  path: ../qnmp4.db    # SQLite 数据库路径
+  path: ../qwmp4.db    # SQLite 数据库路径
 
 cover:
   dir: ../cover         # 封面图片目录
@@ -369,7 +369,7 @@ go run .
 
 1. 构建前端：`cd web && npm run build`
 2. 构建后端：`cd server && make build`
-3. 将 `startheatre` 二进制、`qnmp4.db` 数据库、`cover/` 目录部署到服务器
+3. 将 `startheatre` 二进制、`qwmp4.db` 数据库、`cover/` 目录部署到服务器
 4. 运行 `./startheatre`
 
 ### 智能嵌入
