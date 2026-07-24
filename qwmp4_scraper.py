@@ -8,10 +8,15 @@ qwmp4_scraper.py — qwmp4.com 全站剧目爬虫（增量版）
 1. 爬取 5 个频道（电影/电视剧/综艺/动漫/短剧）所有分页中的剧目卡片
 2. 增量爬取：始终从第1页开始，连续5页无新增卡片则提前结束
 3. 增量下载：比对 cards.json 与本地文件，仅下载缺失的 HTML 和封面图片
-4. 从本地 HTML 提取结构化信息
-5. 增量更新：新增剧目插入 DB，已有剧目更新元数据和资源链接
-6. 支持键盘中断后优雅退出，支持断点续传下载
-7. 服务器限流（520 等）处理：检测到任一限流响应即判定站点进入限流模式
+4. 未完结剧目刷新：阶段一与二之间，识别"近期可能更新"的未完结剧
+   （episode_status 形如"更新至第13集"且 update_time 在窗口内），
+   将旧 HTML 归档到同级 history/ 子目录后重新下载，并在阶段三用最新
+   页面内容重建磁力/网盘/在线链接（删旧加新）。
+5. 从本地 HTML 提取结构化信息
+6. 增量更新：新增剧目插入 DB，已有剧目更新元数据和资源链接；
+   电影频道的伪 ongoing（如 更新至HD）入库时自动规范化去掉前缀。
+7. 支持键盘中断后优雅退出，支持断点续传下载
+8. 服务器限流（520 等）处理：检测到任一限流响应即判定站点进入限流模式
    （通常持续约 6 小时），立即中止本次运行的所有同站网络请求，
    但仍继续执行仅依赖本地文件的第三阶段解析
 
@@ -30,6 +35,7 @@ import argparse
 import json
 import os
 import re
+import shutil
 import signal
 import sqlite3
 import sys
@@ -78,6 +84,13 @@ RATE_LIMIT_STATUSES = {520, 521, 522, 523, 524}
 
 # 批量提交大小（Phase 3 数据库写入）
 BATCH_SIZE = 200
+
+# 未完结剧目刷新配置（Phase 1.5）
+# update_time 距今天 <= N 天的未完结剧视为"近期可能更新"，需刷新。
+# "几天前"指相对现在的近期更新——最后一集近期播出，剧目很可能仍在连载。
+REFRESH_WINDOW_DAYS = 7
+# 同一剧目两次刷新的最小间隔（天），防止每次运行都重复刷新同一未完结剧。
+REFRESH_COOLDOWN_DAYS = 7
 
 # 全局退出标志（键盘中断时置 True）
 shutdown_flag = threading.Event()
@@ -1159,6 +1172,93 @@ def parse_episode_count(episode_status):
 
 
 # ============================================================
+# 集数状态判定与规范化（刷新逻辑 + 电影伪 ongoing 修复共用）
+# ============================================================
+# OVA/OAD/EP 等特典/番外标记（忽略大小写）
+RE_SPECIAL_EP = re.compile(r"OVA|OAD|EP", re.IGNORECASE)
+
+# episode_status 中的"更新"前缀
+_UPDATE_PREFIXES = ("更新至", "更新第")
+
+
+def _strip_update_prefix(episode_status):
+    """去掉 `更新至`/`更新第` 前缀；无前缀返回原值。"""
+    for prefix in _UPDATE_PREFIXES:
+        if episode_status.startswith(prefix):
+            return episode_status[len(prefix):]
+    return episode_status
+
+
+def _has_episode_info(after_text):
+    """
+    判断"更新至"之后的文本是否携带真正的剧集进度信息。
+    True = 含集数/期数/数字(集数或日期)/OVA/OAD/EP 标记。
+    """
+    if "集" in after_text or "期" in after_text:
+        return True
+    if any(c.isdigit() for c in after_text):
+        return True
+    if RE_SPECIAL_EP.search(after_text):
+        return True
+    return False
+
+
+def is_likely_ongoing(episode_status):
+    """
+    判断剧目是否"未完结、可能仍有更新"（用于刷新候选筛选）。
+    True  = 真 ongoing：有 更新至/更新第 + 后缀携带剧集信息 + 未标 完结。
+    False = 已完结 / 非连载标记 / 画质语言伪阳性。
+
+    样例：
+        更新至第13集       → True   （真连载）
+        更新至05集         → True
+        更新至20260504     → True   （综艺按日期更新）
+        更新至OVA02        → True
+        更新至05集完结     → False  （已完结）
+        更新至HD           → False  （画质伪阳性）
+        HD / 超清 / 全24集 → False  （非连载标记）
+    """
+    if not episode_status:
+        return False
+    if "更新至" not in episode_status and "更新第" not in episode_status:
+        return False
+    if "完结" in episode_status:
+        return False
+    return _has_episode_info(
+        episode_status.split("更新至", 1)[-1]
+        if "更新至" in episode_status
+        else episode_status.split("更新第", 1)[-1]
+    )
+
+
+def is_movie_status_false_positive(episode_status):
+    """
+    判断电影 episode_status 是否为"伪 ongoing"误报：
+    `更新至/更新第` 前缀之后没有任何剧集进度信息（只剩画质/语言等噪声）。
+    例如 更新至HD / 更新至中 / 更新至粤语 / 更新至下。
+
+    注意：`更新至07集完结` 不算误报——后缀含"集+完结"，是有意义的完结状态，
+    去掉前缀会丢失语义，应原样保留。
+    """
+    if not episode_status:
+        return False
+    if not episode_status.startswith(_UPDATE_PREFIXES):
+        return False
+    return not _has_episode_info(_strip_update_prefix(episode_status))
+
+
+def normalize_episode_status(channel_type, episode_status):
+    """
+    入库前的 episode_status 规范化。
+    电影频道存在源站噪声（更新至HD 等），去掉无意义的"更新至"前缀，
+    避免伪 ongoing 污染刷新逻辑。其他频道原样返回。
+    """
+    if channel_type == "电影" and is_movie_status_false_positive(episode_status):
+        return _strip_update_prefix(episode_status)
+    return episode_status
+
+
+# ============================================================
 # 第四阶段：SQLite 数据库操作（支持增量更新）
 # ============================================================
 DB_SCHEMA = """
@@ -1185,7 +1285,8 @@ CREATE TABLE IF NOT EXISTS drama (
     synopsis TEXT,
     cover_filename TEXT,
     origin_id TEXT NOT NULL UNIQUE,
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    last_refreshed_at TIMESTAMP
 );
 
 -- 导演表
@@ -1580,15 +1681,25 @@ class DatabaseManager:
             except Exception as e:
                 safe_print(f"[!] 更新剧目失败 (drama_id={drama_id}): {e}")
 
-    def save_drama(self, data):
+    def save_drama(self, data, full_replace=False):
         """
         保存单条剧目的完整数据（增量：新增插入，已有更新）。
         - 新增剧目：插入 drama 记录 + 所有关系
         - 已有剧目：更新元数据 + 补充新的关系（不删除旧关系）
+        - full_replace=True（刷新场景）：已有剧目更新元数据后，先删除旧的
+          在线/磁力/网盘关联，再重新添加最新内容，并记录 last_refreshed_at。
+          适用于 HTML 已重新下载、需同步最新链接的未完结剧目。
         """
         meta = data["meta"]
         channel_name = data["channel_name"]
         movie_id = data["movie_id"]
+
+        # 入库前规范化 episode_status（修复电影频道源站噪声，如 更新至HD → HD）
+        norm_status = normalize_episode_status(
+            channel_name, meta.get("episode_status")
+        )
+        meta["episode_status"] = norm_status
+
         is_new = movie_id not in self._drama_ids
 
         if is_new:
@@ -1652,6 +1763,24 @@ class DatabaseManager:
                 return
             drama_id = row[0]
             self._update_drama(drama_id, data)
+
+        # ===== 刷新场景：清除旧的资源链接关联，稍后用最新内容重建 =====
+        # 适用于 HTML 已重新下载的未完结剧目：源站可能增删磁力/网盘/在线链接，
+        # 先删后加才能保证 DB 与最新页面一致（仅删关系表，不删共享的 URL 实体行）。
+        if full_replace and not is_new:
+            self.cursor.execute(
+                "DELETE FROM drama_online_url WHERE drama_id = ?", (drama_id,)
+            )
+            self.cursor.execute(
+                "DELETE FROM drama_magnet_url WHERE drama_id = ?", (drama_id,)
+            )
+            self.cursor.execute(
+                "DELETE FROM drama_cloud_drive WHERE drama_id = ?", (drama_id,)
+            )
+            self.cursor.execute(
+                "UPDATE drama SET last_refreshed_at = CURRENT_TIMESTAMP WHERE id = ?",
+                (drama_id,),
+            )
 
         # ===== 以下关系表操作对新增和更新均适用（INSERT OR IGNORE 保证幂等） =====
 
@@ -1785,6 +1914,12 @@ def init_database():
     """初始化数据库，创建所有表"""
     conn = sqlite3.connect(str(DB_PATH))
     conn.executescript(DB_SCHEMA)
+    # 迁移：为旧库补 last_refreshed_at 列（已存在则忽略）
+    try:
+        conn.execute("ALTER TABLE drama ADD COLUMN last_refreshed_at TIMESTAMP")
+        safe_print("[数据库] 迁移：已添加 drama.last_refreshed_at 列")
+    except sqlite3.OperationalError:
+        pass  # 列已存在
     conn.commit()
     conn.close()
     safe_print(f"[数据库] 初始化完成：{DB_PATH}")
@@ -1820,6 +1955,164 @@ def phase1_collect_cards(test_mode=False, full_mode=False):
     safe_print("\n第一阶段完成")
 
 
+# ============================================================
+# 第一阶段半：刷新未完结剧目（重新下载 + 归档旧 HTML）
+# ============================================================
+# 频道中文名 → 频道ID（drama.channel_type 存中文名，cards.json 用 ID）
+CHANNEL_NAME_TO_ID = {name: cid for cid, name in CHANNELS.items()}
+
+
+def _archive_html_to_history(html_path):
+    """
+    将旧 HTML 移动到同级 history/ 子目录，腾出位置供重新下载。
+    html/{频道}/12345.html → html/{频道}/history/12345.html
+    文件不存在则跳过（容错）。history/ 不会被 _scan_existing_files 误扫
+    （iterdir + is_file + glob('*.html') 均不递归子目录）。
+    """
+    if not html_path.exists():
+        return False
+    history_dir = html_path.parent / "history"
+    history_dir.mkdir(parents=True, exist_ok=True)
+    dst = history_dir / html_path.name
+    # 若 history 中已存在同名文件（极少见），加时间戳避免覆盖
+    if dst.exists():
+        dst = history_dir / f"{html_path.stem}_{int(time.time())}{html_path.suffix}"
+    shutil.move(str(html_path), str(dst))
+    return True
+
+
+def _identify_refresh_candidates(conn):
+    """
+    从 DB 查询需要刷新的未完结剧目候选。
+    条件：
+      1. is_likely_ongoing(episode_status) 为 True（真连载、未完结）
+      2. update_time 距今天 <= REFRESH_WINDOW_DAYS 天
+         （"update_time 为几天前"——最后一集近期播出，很可能仍在连载更新）
+      3. last_refreshed_at 为 NULL 或距今 > REFRESH_COOLDOWN_DAYS 天（冷却防死循环）
+    返回：[(movie_id, channel_name), ...]
+    """
+    cur = conn.cursor()
+    cur.execute("SELECT MAX(update_time) FROM drama")
+    row = cur.fetchone()
+    max_ut = row[0] if row else None
+    if not max_ut:
+        return [], None
+
+    # update_time 格式为 'YYYY-MM-DD HH:MM:SS'，取前 10 位日期部分计算天数差。
+    # 参照点为今天（julianday('now')），而非 MAX(update_time)：
+    # "几天前"指的是相对现在的近期更新，体现剧目仍在活跃连载。
+    window_sql = (
+        f"julianday('now') - julianday(substr(update_time,1,10)) <= {REFRESH_WINDOW_DAYS}"
+    )
+    cooldown_sql = (
+        f"(last_refreshed_at IS NULL OR "
+        f"julianday('now') - julianday(substr(last_refreshed_at,1,10)) > {REFRESH_COOLDOWN_DAYS})"
+    )
+    cur.execute(
+        f"""
+        SELECT origin_id, channel_type, episode_status, update_time, last_refreshed_at
+        FROM drama
+        WHERE {window_sql}
+          AND {cooldown_sql}
+        """,
+    )
+    rows = cur.fetchall()
+    candidates = []
+    skipped_not_ongoing = 0
+    for origin_id, channel_type, status, ut, last_refreshed in rows:
+        if is_likely_ongoing(status):
+            candidates.append((origin_id, channel_type))
+        else:
+            skipped_not_ongoing += 1
+    return candidates, max_ut
+
+
+def phase1_5_refresh_stale_dramas(progress):
+    """
+    第一阶段半：找出需要刷新的未完结剧目，归档旧 HTML，记录到 progress。
+    供 phase2 重新下载、phase3 重新解析。
+
+    候选写入 progress["refresh_candidates"] = {channel_id: [movie_id, ...]}，
+    phase3 据此绕过 DB 过滤强制重解析，并 full_replace 重建资源链接。
+    """
+    safe_print("\n" + "=" * 60)
+    safe_print("第一阶段半：刷新未完结剧目（归档旧 HTML）")
+    safe_print("=" * 60)
+
+    if not DB_PATH.exists():
+        safe_print("    数据库不存在，跳过刷新")
+        return
+
+    # 确保库已迁移出 last_refreshed_at 列（旧库首次运行时需要）
+    init_database()
+
+    # 轻量只读查询候选（不通过 DatabaseManager，避免预加载大缓存）
+    conn = sqlite3.connect(str(DB_PATH))
+    try:
+        candidates, max_ut = _identify_refresh_candidates(conn)
+    finally:
+        conn.close()
+
+    if max_ut is None:
+        safe_print("    数据库无 update_time 数据，跳过刷新")
+        return
+
+    safe_print(
+        f"    DB 最新 update_time = {max_ut}，"
+        f"窗口(距今天) {REFRESH_WINDOW_DAYS} 天，冷却 {REFRESH_COOLDOWN_DAYS} 天"
+    )
+    safe_print(f"    窗口内未完结候选：{len(candidates)} 条")
+
+    if not candidates:
+        safe_print("    无需刷新的剧目")
+        progress["refresh_candidates"] = {}
+        save_progress(progress)
+        return
+
+    # 构建 movie_id → detail_url 映射（重新下载需要 URL）
+    cards_data = load_cards()
+    url_map = {}  # movie_id -> detail_url
+    for channel_id, card_list in cards_data.items():
+        for card in card_list:
+            if len(card) >= 2:
+                url_map[str(card[0])] = card[1]
+
+    # 按频道分组处理
+    refresh_map = {}  # channel_id -> [movie_id, ...]
+    archived = 0
+    missing_html = 0
+    missing_url = 0
+
+    for movie_id, channel_name in candidates:
+        channel_id = CHANNEL_NAME_TO_ID.get(channel_name)
+        if not channel_id:
+            continue
+        detail_url = url_map.get(movie_id)
+        if not detail_url:
+            missing_url += 1
+            continue
+        html_path = HTML_DIR / channel_name / f"{movie_id}.html"
+        if _archive_html_to_history(html_path):
+            archived += 1
+            refresh_map.setdefault(channel_id, []).append(movie_id)
+        else:
+            # 本地无 HTML（可能从未下载成功），直接加入刷新列表让 phase2 下载
+            missing_html += 1
+            refresh_map.setdefault(channel_id, []).append(movie_id)
+
+    safe_print(
+        f"    归档旧 HTML：{archived}，本地缺失(将直接下载)：{missing_html}，"
+        f"无 URL 跳过：{missing_url}"
+    )
+
+    progress["refresh_candidates"] = refresh_map
+    save_progress(progress)
+
+    total_refresh = sum(len(v) for v in refresh_map.values())
+    safe_print(f"    已记录 {total_refresh} 条刷新候选，phase2 将重新下载")
+    safe_print("第一阶段半完成")
+
+
 def phase3_parse_and_save(progress, test_mode=False):
     """
     第三阶段：解析本地 HTML 并增量保存到数据库。
@@ -1837,6 +2130,8 @@ def phase3_parse_and_save(progress, test_mode=False):
     db = DatabaseManager(DB_PATH)
     db.open()
     parsed_progress = progress.get("parsed_html", {})
+    # 本轮需刷新的剧目（phase1.5 记录）：phase3 强制重解析 + full_replace 重建链接
+    refresh_candidates_all = progress.get("refresh_candidates", {})
 
     try:
         for channel_id, channel_name in CHANNELS.items():
@@ -1861,7 +2156,14 @@ def phase3_parse_and_save(progress, test_mode=False):
             )
             db_parsed = {row[0] for row in db.cursor.fetchall()}
             already_parsed.update(db_parsed)
-            pending_files = [f for f in html_files if f.stem not in already_parsed]
+
+            # 本频道需刷新的剧目：绕过 DB 过滤，强制纳入待解析
+            refresh_set = set(refresh_candidates_all.get(channel_id, []))
+            pending_files = [
+                f
+                for f in html_files
+                if f.stem not in already_parsed or f.stem in refresh_set
+            ]
 
             safe_print(
                 f"\n    [{channel_name}] 共 {len(html_files)} 个 HTML，"
@@ -1905,7 +2207,9 @@ def phase3_parse_and_save(progress, test_mode=False):
                             if result:
                                 # 判断是新增还是更新
                                 is_new = movie_id not in db._drama_ids
-                                batch.append(result)
+                                # 刷新候选：用 full_replace 重建资源链接
+                                do_replace = movie_id in refresh_set
+                                batch.append((result, do_replace))
                                 completed_ids.append(movie_id)
                                 if is_new:
                                     total_inserted += 1
@@ -1917,8 +2221,8 @@ def phase3_parse_and_save(progress, test_mode=False):
                         # 批量保存
                         if len(batch) >= BATCH_SIZE:
                             try:
-                                for data in batch:
-                                    db.save_drama(data)
+                                for data, do_replace in batch:
+                                    db.save_drama(data, full_replace=do_replace)
                                 db.commit()
                                 total_parsed += len(batch)
                                 elapsed = time.time() - start_time
@@ -1944,8 +2248,8 @@ def phase3_parse_and_save(progress, test_mode=False):
             # 保存剩余
             if batch:
                 try:
-                    for data in batch:
-                        db.save_drama(data)
+                    for data, do_replace in batch:
+                        db.save_drama(data, full_replace=do_replace)
                     db.commit()
                     total_parsed += len(batch)
                     safe_print(
@@ -1972,6 +2276,11 @@ def phase3_parse_and_save(progress, test_mode=False):
 
     finally:
         db.close()
+        # 本轮刷新候选已处理完毕，清空以免下次运行重复处理
+        # （冷却期由 DB 的 last_refreshed_at 保证，不依赖此字段）
+        if progress.get("refresh_candidates"):
+            progress["refresh_candidates"] = {}
+            save_progress(progress)
 
 
 def _update_parse_progress(progress, parsed_progress, channel_id, completed_ids):
@@ -2024,6 +2333,12 @@ def main():
     if not args.skip_crawl:
         # 第一阶段：增量收集卡片（更新 cards.json）
         phase1_collect_cards(test_mode=args.test, full_mode=args.full)
+
+    if not shutdown_flag.is_set() and not rate_limit_flag.is_set():
+        # 第一阶段半：刷新未完结剧目——归档旧 HTML 到 history/，
+        # 记录候选到 progress。纯本地操作，不受限流影响。
+        # 之后 phase2 会因 HTML 缺失自动重新下载最新版本。
+        phase1_5_refresh_stale_dramas(progress)
 
     if not shutdown_flag.is_set() and not rate_limit_flag.is_set():
         # 第二阶段：比对 cards.json 和本地文件，下载缺失内容
