@@ -5,6 +5,9 @@ cover/
 # IDE
 .vscode/
 
+cards.json
+crawl_progress.json
+
 # Database
 *.db
 *.db-shm

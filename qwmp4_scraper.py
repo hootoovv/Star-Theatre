@@ -2132,6 +2132,9 @@ def phase3_parse_and_save(progress, test_mode=False):
     parsed_progress = progress.get("parsed_html", {})
     # 本轮需刷新的剧目（phase1.5 记录）：phase3 强制重解析 + full_replace 重建链接
     refresh_candidates_all = progress.get("refresh_candidates", {})
+    # 跟踪已成功保存到 DB 的刷新候选，仅这些才从 refresh_candidates 中清除。
+    # 未处理的（中断 / 限流导致未重下 / 批次保存失败）保留以便下次重试。
+    processed_refresh = {cid: set() for cid in refresh_candidates_all}
 
     try:
         for channel_id, channel_name in CHANNELS.items():
@@ -2180,6 +2183,8 @@ def phase3_parse_and_save(progress, test_mode=False):
             # 多线程解析
             batch = []
             completed_ids = []
+            # 本批次中属于刷新候选且已成功保存的 movie_id（提交成功后才计入）
+            batch_refresh_done = []
             total_parsed = 0
             total_inserted = 0
             total_updated = 0
@@ -2211,6 +2216,8 @@ def phase3_parse_and_save(progress, test_mode=False):
                                 do_replace = movie_id in refresh_set
                                 batch.append((result, do_replace))
                                 completed_ids.append(movie_id)
+                                if do_replace:
+                                    batch_refresh_done.append(movie_id)
                                 if is_new:
                                     total_inserted += 1
                                 else:
@@ -2232,6 +2239,10 @@ def phase3_parse_and_save(progress, test_mode=False):
                                     f"(累计 {total_parsed}, 新增 {total_inserted}, "
                                     f"更新 {total_updated}, {speed:.1f} 条/秒)"
                                 )
+                                # 提交成功：本批刷新候选视为已处理
+                                processed_refresh.setdefault(
+                                    channel_id, set()
+                                ).update(batch_refresh_done)
                             except Exception as e:
                                 safe_print(f"[!] 批量保存失败: {e}")
                                 db.conn.rollback()
@@ -2240,6 +2251,7 @@ def phase3_parse_and_save(progress, test_mode=False):
                             )
                             batch = []
                             completed_ids = []
+                            batch_refresh_done = []
 
             except KeyboardInterrupt:
                 shutdown_flag.set()
@@ -2257,6 +2269,9 @@ def phase3_parse_and_save(progress, test_mode=False):
                         f"(累计 {total_parsed}, 新增 {total_inserted}, "
                         f"更新 {total_updated})"
                     )
+                    processed_refresh.setdefault(
+                        channel_id, set()
+                    ).update(batch_refresh_done)
                 except Exception as e:
                     safe_print(f"[!] 批量保存失败: {e}")
                     db.conn.rollback()
@@ -2274,13 +2289,25 @@ def phase3_parse_and_save(progress, test_mode=False):
             else:
                 safe_print(f"    [{channel_name}] 解析完成，无新数据")
 
+            # 仅从 refresh_candidates 中移除本频道已成功保存到 DB 的候选。
+            # 未处理的（中断 / 限流导致 HTML 未重下 / 批次保存失败）保留，
+            # 下次运行继续重试。冷却期另由 DB 的 last_refreshed_at 保证。
+            done = processed_refresh.get(channel_id, set())
+            if done:
+                remaining = [
+                    mid
+                    for mid in refresh_candidates_all.get(channel_id, [])
+                    if mid not in done
+                ]
+                if remaining:
+                    refresh_candidates_all[channel_id] = remaining
+                else:
+                    refresh_candidates_all.pop(channel_id, None)
+                progress["refresh_candidates"] = refresh_candidates_all
+                save_progress(progress)
+
     finally:
         db.close()
-        # 本轮刷新候选已处理完毕，清空以免下次运行重复处理
-        # （冷却期由 DB 的 last_refreshed_at 保证，不依赖此字段）
-        if progress.get("refresh_candidates"):
-            progress["refresh_candidates"] = {}
-            save_progress(progress)
 
 
 def _update_parse_progress(progress, parsed_progress, channel_id, completed_ids):
